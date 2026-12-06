@@ -85,6 +85,11 @@ final class PostgresPropertiesStore implements PropertiesStore {
         credentials.setProperty("socketTimeout", "20");
         credentials.setProperty("sslmode", "verify-full");
         credentials.setProperty("sslfactory", "org.postgresql.ssl.DefaultJavaSSLFactory");
+        try {
+            Class.forName("org.postgresql.Driver");
+        } catch (ClassNotFoundException e) {
+            throw new IOException("The PostgreSQL JDBC driver is missing from the Java classpath", e);
+        }
         try (Connection connection = DriverManager.getConnection(jdbcUrl, credentials);
              Statement statement = connection.createStatement()) {
             connection.setAutoCommit(false);
