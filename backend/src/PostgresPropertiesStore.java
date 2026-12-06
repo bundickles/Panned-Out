@@ -177,7 +177,14 @@ final class PostgresPropertiesStore implements PropertiesStore {
     }
 
     private static IOException databaseError(String message, SQLException e) {
-        // Connection errors can include credentials. Report the SQL state only.
-        return new IOException(message + " (SQL state " + e.getSQLState() + ")");
+        String detail = "";
+        if (e.getCause() != null) {
+            detail = ", cause " + e.getCause().getClass().getSimpleName();
+        } else if (e.getMessage() != null
+                && e.getMessage().contains("no password was provided")) {
+            detail = ", database password missing";
+        }
+        // Driver messages can include the connection string. Report only safe diagnostics.
+        return new IOException(message + " (SQL state " + e.getSQLState() + detail + ")");
     }
 }
