@@ -21,6 +21,7 @@ final class AuthService {
     private final AccountRepository accounts;
     private final Path recipeDirectory;
     private final Clock clock;
+    private final PropertiesStore store;
 
     private static final class Session {
         final AccountRepository.Account account;
@@ -42,7 +43,12 @@ final class AuthService {
     }
 
     AuthService(Path dataDirectory, Clock clock) {
-        accounts = new AccountRepository(dataDirectory.resolve("accounts.properties"));
+        this(dataDirectory, clock, new FilePropertiesStore());
+    }
+
+    AuthService(Path dataDirectory, Clock clock, PropertiesStore store) {
+        this.store = store;
+        accounts = new AccountRepository(dataDirectory.resolve("accounts.properties"), store);
         recipeDirectory = dataDirectory.resolve("users");
         this.clock = clock;
     }
@@ -51,19 +57,19 @@ final class AuthService {
         AccountRepository.Account account = requireSession(exchange).account;
         // The directory comes only from a server-generated account UUID, never request fields.
         return repositories.computeIfAbsent(account.id,
-                id -> new RecipeRepository(recipeDirectory.resolve(id).resolve("recipes.properties")));
+                id -> new RecipeRepository(recipeDirectory.resolve(id).resolve("recipes.properties"), store));
     }
 
     synchronized MealPlanRepository meals(HttpExchange exchange) {
         AccountRepository.Account account = requireSession(exchange).account;
         return mealPlans.computeIfAbsent(account.id,
-                id -> new MealPlanRepository(recipeDirectory.resolve(id).resolve("meals.properties")));
+                id -> new MealPlanRepository(recipeDirectory.resolve(id).resolve("meals.properties"), store));
     }
 
     synchronized ShoppingListRepository shoppingLists(HttpExchange exchange) {
         AccountRepository.Account account = requireSession(exchange).account;
         return shoppingLists.computeIfAbsent(account.id,
-                id -> new ShoppingListRepository(recipeDirectory.resolve(id).resolve("shopping-lists")));
+                id -> new ShoppingListRepository(recipeDirectory.resolve(id).resolve("shopping-lists"), store));
     }
 
     synchronized void handle(HttpExchange exchange) throws IOException {

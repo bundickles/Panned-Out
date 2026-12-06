@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: panned-out
+    runtime: docker
+    plan: free
+    healthCheckPath: /
+    envVars:
+      - key: PANNED_OUT_REQUIRE_POSTGRES
+        value: "true"
+      - key: PANNED_OUT_JDBC_URL
+        sync: false
+      - key: PANNED_OUT_DB_USER
+        sync: false
+      - key: PANNED_OUT_DB_PASSWORD
+        sync: false

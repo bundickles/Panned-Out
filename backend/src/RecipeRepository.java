@@ -1,12 +1,7 @@
 import java.io.IOException;
-import java.io.Reader;
 import java.io.UncheckedIOException;
-import java.io.Writer;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -15,6 +10,7 @@ import java.util.Properties;
 /** File-backed recipe storage. Use one shared instance per storage file. */
 public class RecipeRepository {
     private final Path storageFile;
+    private final PropertiesStore store;
     private int highWaterMark;
 
     /** Default storage lives beside the compiled build directory, independent of cwd. */
@@ -33,6 +29,11 @@ public class RecipeRepository {
     }
 
     public RecipeRepository(Path storageFile) {
+        this(storageFile, new FilePropertiesStore());
+    }
+
+    RecipeRepository(Path storageFile, PropertiesStore store) {
+        this.store = store;
         this.storageFile = Objects.requireNonNull(storageFile, "storageFile").toAbsolutePath().normalize();
     }
 
@@ -92,9 +93,9 @@ public class RecipeRepository {
     }
 
     private List<Recipe> readRecipes() throws IOException {
-        Properties data = new Properties();
-        try (Reader reader = Files.newBufferedReader(storageFile, StandardCharsets.UTF_8)) {
-            data.load(reader);
+        Properties data;
+        try {
+            data = store.read(storageFile);
         } catch (NoSuchFileException e) {
             return new ArrayList<>();
         } catch (IllegalArgumentException e) {
@@ -153,19 +154,8 @@ public class RecipeRepository {
             put(data, prefix, "fiber", recipe.getFiber());
             put(data, prefix, "image", recipe.getImage());
         }
-        Files.createDirectories(storageFile.getParent());
-        Path temporary = Files.createTempFile(storageFile.getParent(), "recipes-", ".tmp");
-        try {
-            try (Writer writer = Files.newBufferedWriter(temporary, StandardCharsets.UTF_8)) {
-                data.store(writer, "Panned Out recipes");
-            }
-            // Keep the previous file intact if writing or atomic replacement fails.
-            Files.move(temporary, storageFile, StandardCopyOption.ATOMIC_MOVE,
-                    StandardCopyOption.REPLACE_EXISTING);
-            highWaterMark = maximum;
-        } finally {
-            Files.deleteIfExists(temporary);
-        }
+        store.write(storageFile, data, "Panned Out recipes");
+        highWaterMark = maximum;
     }
 
     private static int number(Properties data, String prefix, String field) {

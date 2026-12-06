@@ -41,7 +41,7 @@ The local HTTP API below connects this storage to the Recipes UI.
 Run the focused checks from the repository root with a JDK installed:
 
 ```powershell
-javac -d backend/build backend/src/Recipe.java backend/src/RecipeRepository.java backend/tests/RecipeRepositoryTest.java
+javac -d backend/build backend/src/*.java backend/tests/RecipeRepositoryTest.java
 java -cp backend/build RecipeRepositoryTest
 ```
 
@@ -200,8 +200,12 @@ Other tabs are notified on login/logout without storing credentials in web stora
 The server remains loopback-only for local development. HTTP cookies intentionally
 omit `Secure` for local HTTP testing. For an HTTPS deployment, set
 `PANNED_OUT_SECURE_COOKIES=true`, terminate HTTPS at a trusted same-origin proxy,
-and keep the Java port private. Public deployment and email verification/password
-recovery are not implemented here. Calendar meals use the same session and account isolation as recipes.
+and keep the Java port private. Calendar meals use the same session and account
+isolation as recipes.
+
+The root [cloud deployment instructions](../README.md#deploy-on-render-with-neon-postgresql) describe
+the container entry point. The container enables secure cookies and serves the
+compiled frontend alongside the API. Local development defaults to loopback.
 
 The frontend proxy uses `PANNED_OUT_API_TARGET` when set, otherwise port 8080.
 For example, point it at `http://127.0.0.1:8082` when running an isolated demo.

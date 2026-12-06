@@ -1,21 +1,20 @@
 import java.io.IOException;
-import java.io.Reader;
-import java.io.Writer;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Properties;
-import java.util.stream.Collectors;
-import java.util.stream.Stream;
 
 /** One account's snapshots. Share one instance per directory in a single server process. */
 final class ShoppingListRepository {
     private final Path directory;
-    ShoppingListRepository(Path directory) { this.directory = directory.toAbsolutePath().normalize(); }
+    private final PropertiesStore store;
+    ShoppingListRepository(Path directory) { this(directory, new FilePropertiesStore()); }
+
+    ShoppingListRepository(Path directory, PropertiesStore store) {
+        this.directory = directory.toAbsolutePath().normalize();
+        this.store = store;
+    }
 
     synchronized SavedShoppingList save(SavedShoppingList snapshot) throws IOException {
         write(snapshot);
@@ -23,11 +22,7 @@ final class ShoppingListRepository {
     }
 
     synchronized List<SavedShoppingList> getLists() throws IOException {
-        List<Path> files;
-        try (Stream<Path> stream = Files.list(directory)) {
-            files = stream.filter(path -> path.getFileName().toString().endsWith(".properties"))
-                    .sorted().collect(Collectors.toList());
-        } catch (NoSuchFileException e) { return new ArrayList<>(); }
+        List<Path> files = store.list(directory);
         List<SavedShoppingList> lists = new ArrayList<>();
         for (Path file : files) {
             String name = file.getFileName().toString();
@@ -39,9 +34,9 @@ final class ShoppingListRepository {
     }
 
     synchronized SavedShoppingList get(String id) throws IOException {
-        Properties data = new Properties();
-        try (Reader reader = Files.newBufferedReader(path(id), StandardCharsets.UTF_8)) {
-            data.load(reader);
+        Properties data;
+        try {
+            data = store.read(path(id));
         } catch (NoSuchFileException e) {
             throw new RecipeServer.ApiError(404, "Shopping list not found.");
         } catch (IllegalArgumentException e) { throw new IOException("Invalid shopping list storage", e); }
@@ -63,13 +58,6 @@ final class ShoppingListRepository {
 
     private void write(SavedShoppingList snapshot) throws IOException {
         Path target = path(snapshot.id);
-        Files.createDirectories(directory);
-        Path temporary = Files.createTempFile(directory, "shopping-list-", ".tmp");
-        try {
-            try (Writer writer = Files.newBufferedWriter(temporary, StandardCharsets.UTF_8)) {
-                snapshot.encode().store(writer, "Private shopping list snapshot");
-            }
-            Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-        } finally { Files.deleteIfExists(temporary); }
+        store.write(target, snapshot.encode(), "Private shopping list snapshot");
     }
 }

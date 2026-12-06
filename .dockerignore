@@ -1,0 +1,12 @@
+**
+!Dockerfile
+!frontend/
+!frontend/**
+frontend/node_modules
+frontend/dist
+frontend/.env*
+!backend/
+!backend/src/
+!backend/src/**
+!backend/catalog/
+!backend/catalog/suggested-recipes.properties

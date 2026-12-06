@@ -6,10 +6,11 @@ import java.net.InetSocketAddress;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.time.Clock;
 import java.util.HashMap;
 import java.util.Map;
 
-/** Loopback API with session authentication and account-scoped recipe storage. */
+/** HTTP API with session authentication and account-scoped recipe storage. */
 public class RecipeServer {
     static final class ApiError extends RuntimeException {
         final int status;
@@ -25,11 +26,22 @@ public class RecipeServer {
         Path legacy = args.length > 1 ? Path.of(args[1]).toAbsolutePath().normalize()
                 : RecipeRepository.defaultStorageFile();
         Path accounts = legacy.resolveSibling(legacy.getFileName() + ".accounts");
-        AuthService auth = new AuthService(accounts);
+        String jdbcUrl = System.getenv("PANNED_OUT_JDBC_URL");
+        if (jdbcUrl == null && Boolean.parseBoolean(System.getenv("PANNED_OUT_REQUIRE_POSTGRES"))) {
+            throw new IOException("PANNED_OUT_JDBC_URL is required for this deployment");
+        }
+        PropertiesStore store = jdbcUrl == null ? new FilePropertiesStore()
+                : new PostgresPropertiesStore(accounts, jdbcUrl);
+        AuthService auth = new AuthService(accounts, Clock.systemUTC(), store);
         SuggestedRecipeCatalog catalog = SuggestedRecipeCatalog.loadDefault();
-        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", port), 0);
+        String bindAddress = System.getenv().getOrDefault("PANNED_OUT_BIND_ADDRESS", "127.0.0.1");
+        HttpServer server = HttpServer.create(new InetSocketAddress(bindAddress, port), 0);
+        String frontend = System.getenv("PANNED_OUT_FRONTEND_DIR");
+        if (frontend != null) {
+            server.createContext("/", new FrontendFiles(Path.of(frontend)));
+        }
         server.createContext("/api/", exchange -> {
-            try {
+            try (PropertiesStore.Request ignored = store.beginRequest()) {
                 // Cross-origin forms cannot set this header; no CORS permission is granted.
                 if (!exchange.getRequestMethod().equals("GET")
                         && (!"1".equals(exchange.getRequestHeaders().getFirst("X-Panned-Out-Request"))
@@ -60,8 +72,8 @@ public class RecipeServer {
             }
         });
         server.start();
-        System.out.println("Recipe API: http://127.0.0.1:" + server.getAddress().getPort());
-        System.out.println("Account storage: " + accounts);
+        System.out.println("Recipe API: http://" + bindAddress + ":" + server.getAddress().getPort());
+        System.out.println("Account storage: " + (jdbcUrl == null ? accounts : "PostgreSQL"));
     }
     private static void handle(HttpExchange exchange, RecipeRepository repository,
                                SuggestedRecipeCatalog catalog) throws IOException {

@@ -1,11 +1,6 @@
 import java.io.IOException;
-import java.io.Reader;
-import java.io.Writer;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
@@ -21,6 +16,7 @@ final class AccountRepository {
     private static final int ITERATIONS = 600_000;
     private static final SecureRandom RANDOM = new SecureRandom();
     private final Path file;
+    private final PropertiesStore store;
 
     static final class Account {
         final String id;
@@ -33,7 +29,12 @@ final class AccountRepository {
     }
 
     AccountRepository(Path file) {
+        this(file, new FilePropertiesStore());
+    }
+
+    AccountRepository(Path file, PropertiesStore store) {
         this.file = file;
+        this.store = store;
     }
 
     synchronized Account register(String rawEmail, String password) throws IOException {
@@ -102,11 +103,12 @@ final class AccountRepository {
     }
 
     private Properties load() throws IOException {
-        Properties result = new Properties();
-        try (Reader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
-            result.load(reader);
+        Properties result;
+        try {
+            result = store.read(file);
             if (!"1".equals(result.getProperty("version"))) throw new IOException("Invalid account storage");
         } catch (NoSuchFileException e) {
+            result = new Properties();
             result.setProperty("version", "1");
         } catch (IllegalArgumentException e) {
             throw new IOException("Invalid account storage", e);
@@ -115,15 +117,6 @@ final class AccountRepository {
     }
 
     private void save(Properties accounts) throws IOException {
-        Files.createDirectories(file.getParent());
-        Path temporary = Files.createTempFile(file.getParent(), "accounts-", ".tmp");
-        try {
-            try (Writer writer = Files.newBufferedWriter(temporary, StandardCharsets.UTF_8)) {
-                accounts.store(writer, "Panned Out accounts - password hashes only");
-            }
-            Files.move(temporary, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-        } finally {
-            Files.deleteIfExists(temporary);
-        }
+        store.write(file, accounts, "Panned Out accounts - password hashes only");
     }
 }

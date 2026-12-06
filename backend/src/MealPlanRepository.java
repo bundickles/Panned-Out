@@ -1,12 +1,7 @@
 import java.io.IOException;
-import java.io.Reader;
 import java.io.UncheckedIOException;
-import java.io.Writer;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
@@ -31,8 +26,14 @@ final class MealPlanRepository {
     }
 
     private final Path storage;
+    private final PropertiesStore store;
 
-    MealPlanRepository(Path storage) { this.storage = storage.toAbsolutePath().normalize(); }
+    MealPlanRepository(Path storage) { this(storage, new FilePropertiesStore()); }
+
+    MealPlanRepository(Path storage, PropertiesStore store) {
+        this.storage = storage.toAbsolutePath().normalize();
+        this.store = store;
+    }
 
     static String date(String value) {
         if (value == null || !value.matches("[0-9]{4}-[0-9]{2}-[0-9]{2}") || value.startsWith("0000"))
@@ -42,9 +43,9 @@ final class MealPlanRepository {
     }
 
     synchronized List<Meal> getMeals() {
-        Properties data = new Properties();
-        try (Reader reader = Files.newBufferedReader(storage, StandardCharsets.UTF_8)) {
-            data.load(reader);
+        Properties data;
+        try {
+            data = store.read(storage);
         } catch (NoSuchFileException e) {
             return new ArrayList<>();
         } catch (IOException | IllegalArgumentException e) {
@@ -103,14 +104,7 @@ final class MealPlanRepository {
             data.setProperty(p + "prepTime", Integer.toString(meal.prepTime));
         }
         try {
-            Files.createDirectories(storage.getParent());
-            Path temporary = Files.createTempFile(storage.getParent(), "meals-", ".tmp");
-            try {
-                try (Writer writer = Files.newBufferedWriter(temporary, StandardCharsets.UTF_8)) {
-                    data.store(writer, "Private meal plan");
-                }
-                Files.move(temporary, storage, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-            } finally { Files.deleteIfExists(temporary); }
+            store.write(storage, data, "Private meal plan");
         } catch (IOException e) { throw storageError(e); }
     }
 
