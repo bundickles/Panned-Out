@@ -32,10 +32,14 @@ from the Neon **Connect** dialog.
   dashboard and keep it out of Git.
 
 Accounts, recipes, calendar entries, and saved shopping lists are persisted in
-PostgreSQL. The `panned_out_documents` table stores the existing repository
+PostgreSQL, along with account profiles and settings. The `panned_out_documents` table stores the existing repository
 documents keyed by account and document path. A fresh database starts empty.
 Existing local files require a separate import. Sessions are held in memory,
 so users sign in again after the service restarts or wakes up.
+
+Enable AI photo recipes with `GEMINI_API_KEY` and the kitchen assistant with
+`GROQ_API_KEY`. Add both values in the Render service's **Environment** tab.
+The rest of the site can start while those provider keys are being configured.
 
 See [Render Blueprints](https://render.com/docs/infrastructure-as-code) and
 [Connect Java to Neon](https://neon.com/docs/guides/java).

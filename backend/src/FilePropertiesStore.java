@@ -36,6 +36,11 @@ final class FilePropertiesStore implements PropertiesStore {
     }
 
     @Override
+    public boolean delete(Path path) throws IOException {
+        return Files.deleteIfExists(path);
+    }
+
+    @Override
     public List<Path> list(Path directory) throws IOException {
         try (Stream<Path> paths = Files.list(directory)) {
             return paths.filter(path -> path.getFileName().toString().endsWith(".properties"))

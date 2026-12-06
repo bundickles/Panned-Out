@@ -1,6 +1,7 @@
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.sql.Connection;
@@ -14,6 +15,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
+import java.util.function.Supplier;
 
 /** Stores the existing repository documents in PostgreSQL, with revision-checked writes. */
 final class PostgresPropertiesStore implements PropertiesStore {
@@ -153,6 +155,50 @@ final class PostgresPropertiesStore implements PropertiesStore {
             request.documents.put(key, new Document(previous.revision + 1, payload));
         } catch (SQLException e) {
             throw databaseError("Unable to save PostgreSQL data", e);
+        }
+    }
+
+    @Override
+    public boolean delete(Path path) throws IOException {
+        String key = key(path);
+        DatabaseRequest request = current.get();
+        try {
+            Document previous = request.document(key);
+            if (previous == MISSING) return false;
+            try (PreparedStatement delete = request.connection().prepareStatement(
+                    "DELETE FROM " + TABLE + " WHERE document_key = ? AND revision = ?")) {
+                delete.setString(1, key);
+                delete.setLong(2, previous.revision);
+                if (delete.executeUpdate() != 1) {
+                    throw new RecipeServer.ApiError(409, "Data changed during this request. Please retry.");
+                }
+            }
+            request.documents.put(key, MISSING);
+            return true;
+        } catch (SQLException e) {
+            throw databaseError("Unable to delete PostgreSQL data", e);
+        }
+    }
+
+    @Override
+    public <T> T atomic(Supplier<T> operation) {
+        try {
+            Connection connection = current.get().connection();
+            connection.setAutoCommit(false);
+            try {
+                T result = operation.get();
+                connection.commit();
+                return result;
+            } catch (SQLException | RuntimeException failure) {
+                try {
+                    connection.rollback();
+                } catch (SQLException rollbackFailure) {
+                    failure.addSuppressed(databaseError("Unable to roll back PostgreSQL change", rollbackFailure));
+                }
+                throw failure;
+            }
+        } catch (SQLException e) {
+            throw new UncheckedIOException(databaseError("Unable to commit PostgreSQL changes", e));
         }
     }
 

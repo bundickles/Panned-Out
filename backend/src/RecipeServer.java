@@ -25,6 +25,19 @@ public class RecipeServer {
         // Keep legacy shared data untouched and use the team's stable default path.
         Path legacy = args.length > 1 ? Path.of(args[1]).toAbsolutePath().normalize()
                 : RecipeRepository.defaultStorageFile();
+        HttpServer server = createServer(port, legacy, new AiPhotoApi(new GeminiPhotoClient()));
+        server.start();
+        System.out.println("Recipe API: http://" + bindAddress() + ":" + server.getAddress().getPort());
+        System.out.println("Account storage: " + (System.getenv("PANNED_OUT_JDBC_URL") == null
+                ? legacy.resolveSibling(legacy.getFileName() + ".accounts") : "PostgreSQL"));
+    }
+
+    private static String bindAddress() {
+        return System.getenv().getOrDefault("PANNED_OUT_BIND_ADDRESS", "127.0.0.1");
+    }
+
+    // Dependency injection keeps endpoint tests independent of Google and real credentials.
+    static HttpServer createServer(int port, Path legacy, AiPhotoApi photo) throws IOException {
         Path accounts = legacy.resolveSibling(legacy.getFileName() + ".accounts");
         String jdbcUrl = System.getenv("PANNED_OUT_JDBC_URL");
         if (jdbcUrl == null && Boolean.parseBoolean(System.getenv("PANNED_OUT_REQUIRE_POSTGRES"))) {
@@ -34,12 +47,13 @@ public class RecipeServer {
                 : new PostgresPropertiesStore(accounts, jdbcUrl);
         AuthService auth = new AuthService(accounts, Clock.systemUTC(), store);
         SuggestedRecipeCatalog catalog = SuggestedRecipeCatalog.loadDefault();
-        String bindAddress = System.getenv().getOrDefault("PANNED_OUT_BIND_ADDRESS", "127.0.0.1");
-        HttpServer server = HttpServer.create(new InetSocketAddress(bindAddress, port), 0);
+        HttpServer server = HttpServer.create(new InetSocketAddress(bindAddress(), port), 0);
         String frontend = System.getenv("PANNED_OUT_FRONTEND_DIR");
         if (frontend != null) {
             server.createContext("/", new FrontendFiles(Path.of(frontend)));
         }
+        ChatApi chat = new ChatApi();
+        server.setExecutor(java.util.concurrent.Executors.newFixedThreadPool(8));
         server.createContext("/api/", exchange -> {
             try (PropertiesStore.Request ignored = store.beginRequest()) {
                 // Cross-origin forms cannot set this header; no CORS permission is granted.
@@ -49,8 +63,19 @@ public class RecipeServer {
                     throw new ApiError(403, "Request verification failed.");
                 if (exchange.getRequestURI().getPath().startsWith("/api/auth/")) {
                     auth.handle(exchange);
+                } else if (exchange.getRequestURI().getPath().equals("/api/chat")) {
+                    auth.requireSignedIn(exchange);
+                    chat.handle(exchange);
+                } else if (exchange.getRequestURI().getPath().equals("/api/profile")
+                        || exchange.getRequestURI().getPath().equals("/api/settings")) {
+                    ProfileSettingsApi.handle(exchange, auth.preferences(exchange));
+                } else if (exchange.getRequestURI().getPath().equals("/api/ai/photo-recipe")) {
+                    auth.requireSignedIn(exchange);
+                    photo.handle(exchange);
                 } else if (exchange.getRequestURI().getPath().startsWith("/api/recipes")) {
-                    handle(exchange, auth.recipes(exchange), catalog);
+                    handle(exchange, auth.recipes(exchange), auth.meals(exchange), catalog, store);
+                } else if (exchange.getRequestURI().getPath().equals("/api/nutrition/daily")) {
+                    DailyNutritionApi.handle(exchange, auth.meals(exchange), auth.recipes(exchange));
                 } else if (exchange.getRequestURI().getPath().equals("/api/shopping-list")) {
                     GeneratedShoppingListApi.handle(exchange, auth.meals(exchange), auth.recipes(exchange));
                 } else if (exchange.getRequestURI().getPath().startsWith("/api/meals")) {
@@ -71,14 +96,37 @@ public class RecipeServer {
                 exchange.close();
             }
         });
-        server.start();
-        System.out.println("Recipe API: http://" + bindAddress + ":" + server.getAddress().getPort());
-        System.out.println("Account storage: " + (jdbcUrl == null ? accounts : "PostgreSQL"));
+        return server;
     }
-    private static void handle(HttpExchange exchange, RecipeRepository repository,
-                               SuggestedRecipeCatalog catalog) throws IOException {
+    private static void handle(HttpExchange exchange, RecipeRepository repository, MealPlanRepository meals,
+                               SuggestedRecipeCatalog catalog, PropertiesStore store) throws IOException {
         String path = exchange.getRequestURI().getPath();
         String method = exchange.getRequestMethod();
+        if (path.matches("/api/recipes/suggested:[0-9]+/save")) {
+            if (!method.equals("POST")) {
+                exchange.getResponseHeaders().set("Allow", "POST");
+                throw new ApiError(405, "Method not allowed.");
+            }
+            String suggestedId = path.substring("/api/recipes/".length(), path.length() - "/save".length());
+            Recipe original = catalog.original(suggestedId);
+            Map<String, String> fields = form(exchange);
+            String mealType = required(fields, "mealType");
+            if (!java.util.List.of("Breakfast", "Lunch", "Dinner", "Snack").contains(mealType))
+                throw new IllegalArgumentException("Choose a valid meal type.");
+            synchronized (repository) {
+                Recipe existing = repository.getRecipes().stream()
+                        .filter(recipe -> suggestedId.equals(recipe.getSuggestedId())).findFirst().orElse(null);
+                if (existing != null) { respond(exchange, 200, json(existing)); return; }
+                String category = java.util.List.of("High Protein", "Low Calorie", "Keto")
+                        .contains(original.getCategory()) ? original.getCategory() : "My Recipes";
+                Recipe saved = new Recipe(repository.nextId(), original.getName(), category,
+                        original.getDifficulty(), original.getPrepTime(), 0, 0, 0, 0, 0, "",
+                        original.getIngredients(), original.getInstructions(), mealType).withSuggestedId(suggestedId);
+                repository.addRecipe(saved);
+                respond(exchange, 201, json(saved));
+            }
+            return;
+        }
         boolean updating = path.matches("/api/recipes/[0-9]+") && method.equals("PUT");
         if (path.equals("/api/recipes") || updating) {
             if (method.equals("GET") && !updating) {
@@ -110,6 +158,10 @@ public class RecipeServer {
                             number(fields, "prepTime"), number(fields, "calories"), number(fields, "protein"),
                             number(fields, "fat"), number(fields, "carbohydrates"), number(fields, "fiber"), updating ? existing.getImage() : "",
                             ingredients, instructions, required(fields, "mealType"));
+                    recipe.withKnownNutrition(fields.keySet());
+
+                    if (updating) recipe.withSuggestedId(existing.getSuggestedId());
+
                     if (updating) repository.updateRecipe(recipe);
                     else repository.addRecipe(recipe);
                     respond(exchange, updating ? 200 : 201, json(recipe));
@@ -119,7 +171,8 @@ public class RecipeServer {
                 respond(exchange, 405, "{\"error\":\"Method not allowed\"}");
             }
         } else if (path.matches("/api/recipes/[0-9]+") && method.equals("DELETE")) {
-            boolean deleted = repository.deleteRecipe(Integer.parseInt(path.substring(path.lastIndexOf('/') + 1)));
+            int recipeId = Integer.parseInt(path.substring(path.lastIndexOf('/') + 1));
+            boolean deleted = store.atomic(() -> RecipeCalendarService.deleteRecipe(repository, meals, recipeId));
             respond(exchange, deleted ? 200 : 404, deleted ? "{}" : "{\"error\":\"Recipe not found\"}");
         } else {
             respond(exchange, 404, "{\"error\":\"Not found\"}");
@@ -189,6 +242,7 @@ public class RecipeServer {
                 + ",\"prepTime\":" + r.getPrepTime() + ",\"calories\":" + r.getCalories()
                 + ",\"protein\":" + r.getProtein() + ",\"fat\":" + r.getFat()
                 + ",\"carbohydrates\":" + r.getCarbohydrates() + ",\"fiber\":" + r.getFiber()
+                + (r.getSuggestedId() == null ? "" : ",\"suggestedId\":" + quote(r.getSuggestedId()))
                 + ",\"image\":" + quote(r.getImage()) + ",\"ingredients\":" + quote(r.getIngredients())
                 + ",\"instructions\":" + quote(r.getInstructions()) + ",\"mealType\":" + quote(r.getMealType()) + "}";
     }
