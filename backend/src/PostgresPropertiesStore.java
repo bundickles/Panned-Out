@@ -176,15 +176,16 @@ final class PostgresPropertiesStore implements PropertiesStore {
         return root.relativize(absolute).toString().replace(java.io.File.separatorChar, '/');
     }
 
-    private static IOException databaseError(String message, SQLException e) {
-        String detail = "";
-        if (e.getCause() != null) {
-            detail = ", cause " + e.getCause().getClass().getSimpleName();
-        } else if (e.getMessage() != null
-                && e.getMessage().contains("no password was provided")) {
-            detail = ", database password missing";
+    private IOException databaseError(String message, SQLException e) {
+        String detail = e.getMessage() == null ? "" : e.getMessage().lines().findFirst().orElse("");
+        detail = detail.replace(jdbcUrl, "[JDBC URL]");
+        for (String property : List.of("password", "user")) {
+            String value = credentials.getProperty(property);
+            if (value != null && !value.isEmpty()) detail = detail.replace(value, "[redacted]");
         }
-        // Driver messages can include the connection string. Report only safe diagnostics.
-        return new IOException(message + " (SQL state " + e.getSQLState() + detail + ")");
+        detail = detail.replaceAll("(?i)(?:jdbc:)?postgres(?:ql)?://\\S+", "[database URL]")
+                .replaceAll("(?i)npg_[A-Za-z0-9_-]+", "[redacted]");
+        String cause = e.getCause() == null ? "" : ", cause " + e.getCause().getClass().getSimpleName();
+        return new IOException(message + " (SQL state " + e.getSQLState() + cause + "): " + detail);
     }
 }
